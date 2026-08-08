@@ -1,8 +1,8 @@
 {
-    "name": "cheating-daddy",
-    "productName": "cheating-daddy",
-    "version": "0.8.0",
-    "description": "cheating daddy",
+    "name": "onlyfaang",
+    "productName": "OnlyFAANG",
+    "version": "0.1.0",
+    "description": "On-demand AI assistant for Online Assessments",
     "main": "src/index.js",
     "scripts": {
         "start": "electron-forge start",
@@ -12,16 +12,23 @@
         "lint": "echo \"No linting configured\""
     },
     "keywords": [
-        "cheating daddy",
-        "cheating daddy ai",
-        "cheating daddy ai assistant",
-        "cheating daddy ai assistant for interviews",
-        "cheating daddy ai assistant for interviews"
+        "onlyfaang",
+        "ai assistant",
+        "online assessment assistant",
+        "gemini",
+        "electron"
     ],
     "author": {
-        "name": "sohzm",
-        "email": "sohambharambe9@gmail.com"
+        "name": "21lakshh",
+        "email": "lakshyapaliwalodd@gmail.com"
     },
+    "contributors": [
+        {
+            "name": "sohzm",
+            "email": "sohambharambe9@gmail.com",
+            "url": "https://github.com/sohzm/cheating-daddy"
+        }
+    ],
     "license": "GPL-3.0",
     "dependencies": {
         "@google/genai": "^1.2.0",
