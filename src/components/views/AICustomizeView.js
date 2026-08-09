@@ -36,15 +36,11 @@ export class AICustomizeView extends LitElement {
     ];
 
     static properties = {
-        selectedProfile: { type: String },
-        onProfileChange: { type: Function },
         _context: { state: true },
     };
 
     constructor() {
         super();
-        this.selectedProfile = 'interview';
-        this.onProfileChange = () => {};
         this._context = '';
         this._loadFromStorage();
     }
@@ -59,37 +55,12 @@ export class AICustomizeView extends LitElement {
         }
     }
 
-    _handleProfileChange(e) {
-        this.onProfileChange(e.target.value);
-    }
-
     async _saveContext(val) {
         this._context = val;
         await onlyFaang.storage.updatePreference('customPrompt', val);
     }
 
-    _getProfileName(profile) {
-        const names = {
-            interview: 'Job Interview',
-            sales: 'Sales Call',
-            meeting: 'Business Meeting',
-            presentation: 'Presentation',
-            negotiation: 'Negotiation',
-            exam: 'Exam Assistant',
-        };
-        return names[profile] || profile;
-    }
-
     render() {
-        const profiles = [
-            { value: 'interview', label: 'Job Interview' },
-            { value: 'sales', label: 'Sales Call' },
-            { value: 'meeting', label: 'Business Meeting' },
-            { value: 'presentation', label: 'Presentation' },
-            { value: 'negotiation', label: 'Negotiation' },
-            { value: 'exam', label: 'Exam Assistant' },
-        ];
-
         return html`
             <div class="unified-page">
                 <div class="unified-wrap">
@@ -99,21 +70,26 @@ export class AICustomizeView extends LitElement {
 
                     <section class="surface">
                         <div class="form-grid">
-                            <div class="form-group">
-                                <label class="form-label">Profile</label>
-                                <select class="control" .value=${this.selectedProfile} @change=${this._handleProfileChange}>
-                                    ${profiles.map(profile => html`<option value=${profile.value}>${profile.label}</option>`)}
-                                </select>
-                            </div>
                             <div class="form-group vertical">
                                 <label class="form-label">Custom Instructions</label>
                                 <textarea
                                     class="control"
-                                    placeholder="Resume details, role requirements, constraints..."
+                                    placeholder=${[
+                                        'Describe the assessment so answers match it. For example:',
+                                        '',
+                                        'Amazon OA, SDE-1 role.',
+                                        'MCQs lean towards Generative AI, system design and OOP.',
+                                        'Prefer iterative solutions over recursion.',
+                                        'Explain time and space complexity for every solution.',
+                                    ].join('\n')}
                                     .value=${this._context}
                                     @input=${e => this._saveContext(e.target.value)}
                                 ></textarea>
-                                <div class="form-help">Sent as context at session start. Keep it short.</div>
+                                <div class="form-help">
+                                    Sent as context at session start, so put here what stays true for the whole assessment — the company, the role,
+                                    the language, the topics, and how you want answers written. Do not paste individual questions here; ask those in
+                                    the session. Keep it short — a few lines works better than a wall of text.
+                                </div>
                             </div>
                         </div>
                     </section>

@@ -332,12 +332,7 @@ export class HistoryView extends LitElement {
 
     getProfileNames() {
         return {
-            interview: 'Job Interview',
-            sales: 'Sales Call',
-            meeting: 'Business Meeting',
-            presentation: 'Presentation',
-            negotiation: 'Negotiation',
-            exam: 'Exam Assistant',
+            oa: 'Online Assessment',
         };
     }
 

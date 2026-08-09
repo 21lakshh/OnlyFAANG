@@ -385,7 +385,7 @@ export class OnboardingView extends LitElement {
             return html`
                 <div class="slide">
                     <div class="slide-title">OnlyFAANG</div>
-                    <div class="slide-text">On-demand AI for interviews, meetings, and exams. It captures nothing until you ask.</div>
+                    <div class="slide-text">On-demand AI for online assessments. It captures nothing until you ask.</div>
                     <div class="actions">
                         <button
                             class="btn-primary"
