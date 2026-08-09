@@ -4,6 +4,14 @@ const os = require('os');
 
 const CONFIG_VERSION = 1;
 
+// Bumped when a stored preference needs rewriting. `getPreferences()` merges
+// saved values OVER the defaults, so changing a default alone never reaches an
+// existing install — the stale saved value keeps winning.
+const PREFERENCES_VERSION = 2;
+
+// Profiles that existed before the app narrowed to Online Assessments.
+const REMOVED_PROFILES = ['interview', 'sales', 'meeting', 'presentation', 'negotiation', 'exam'];
+
 // Default values
 const DEFAULT_CONFIG = {
     configVersion: CONFIG_VERSION,
@@ -17,13 +25,17 @@ const DEFAULT_CREDENTIALS = {
 
 const DEFAULT_PREFERENCES = {
     customPrompt: '',
+    // Answers, web search and typed chat. Must support image input + googleSearch.
     selectedGeminiModel: 'gemini-3.6-flash',
-    selectedProfile: 'interview',
+    // Screenshot classifier only — a cheap call, so it defaults to the lite model.
+    classifierModel: 'gemini-3.5-flash-lite',
+    selectedProfile: 'oa',
     selectedImageQuality: 'medium',
     advancedMode: false,
     fontSize: 'medium',
     backgroundTransparency: 0.8,
-    googleSearchEnabled: false,
+    googleSearchEnabled: true,
+    preferencesVersion: PREFERENCES_VERSION,
 };
 
 const DEFAULT_KEYBINDS = null; // null means use system defaults
@@ -156,6 +168,40 @@ function resetConfigDir() {
     console.log('Config directory initialized with defaults');
 }
 
+// One-time rewrite of preferences left behind by older versions. Returns the
+// list of changes made, so startup can report them.
+function migratePreferences() {
+    const saved = readJsonFile(getPreferencesPath(), null);
+    if (!saved) return []; // fresh install — defaults already correct
+
+    if (saved.preferencesVersion >= PREFERENCES_VERSION) return [];
+
+    const changes = [];
+    const updated = { ...saved };
+
+    // The profile system collapsed to a single 'oa' profile. A stale value here
+    // still answered questions (getSystemPrompt falls back to 'oa'), but it was
+    // recorded in session history and shown in the UI as an unknown label.
+    if (REMOVED_PROFILES.includes(updated.selectedProfile)) {
+        changes.push(`selectedProfile '${updated.selectedProfile}' -> 'oa'`);
+        updated.selectedProfile = 'oa';
+    }
+
+    // googleSearchEnabled used to default to false here while gemini.js
+    // defaulted the same setting to true, so a stored false is far more likely
+    // to be that inconsistency than a deliberate choice. The pipeline's whole
+    // web-search branch is dead while it is off. Migrated once only — turning
+    // it off in Settings afterwards sticks, because the version is stamped.
+    if (updated.googleSearchEnabled === false) {
+        changes.push('googleSearchEnabled false -> true (was an inconsistent default)');
+        updated.googleSearchEnabled = true;
+    }
+
+    updated.preferencesVersion = PREFERENCES_VERSION;
+    writeJsonFile(getPreferencesPath(), updated);
+    return changes;
+}
+
 // Initialize storage - call this on app startup
 function initializeStorage() {
     // Must run before needsReset() reads config.json from the new location
@@ -170,6 +216,9 @@ function initializeStorage() {
             fs.mkdirSync(historyDir, { recursive: true });
         }
     }
+
+    const changes = migratePreferences();
+    changes.forEach(change => console.log('Migrated preference:', change));
 }
 
 // ============ CONFIG ============
