@@ -2,11 +2,23 @@ import { html, css, LitElement } from '../../assets/lit-core-2.7.4.min.js';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
 
+const DEFAULT_CLASSIFIER_MODEL = 'gemini-3.5-flash-lite';
+
+// Every entry below was probed against the live API and confirmed to accept
+// image input AND the googleSearch tool — both are required by the screenshot
+// pipeline. Models the API still lists but that now return 404 (the 2.0 line,
+// gemini-2.5-pro, gemini-2.5-flash-lite, gemini-3-pro-preview) are excluded.
 const GEMINI_MODELS = [
     { value: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash — balanced (recommended)' },
     { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash — stable' },
     { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite — fastest, cheapest' },
     { value: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro — most capable (preview)' },
+    { value: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' },
+    { value: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (preview)' },
+    { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash — retires Oct 20, 2026' },
+    { value: 'gemini-flash-latest', label: 'Gemini Flash — alias, tracks newest' },
+    { value: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite — alias, tracks newest' },
+    { value: 'gemini-pro-latest', label: 'Gemini Pro — alias, tracks newest' },
 ];
 
 export class MainView extends LitElement {
@@ -157,6 +169,13 @@ export class MainView extends LitElement {
             letter-spacing: 0.5px;
         }
 
+        .form-desc {
+            font-size: var(--font-size-xs);
+            color: var(--text-muted);
+            line-height: 1.4;
+            margin-top: -2px;
+        }
+
         input,
         select,
         textarea {
@@ -218,17 +237,38 @@ export class MainView extends LitElement {
         }
 
         .form-hint a,
-        .form-hint span.link {
+        .form-hint span.link,
+        .config-note span.link {
             color: var(--accent);
             text-decoration: none;
             cursor: pointer;
         }
 
-        .form-hint span.link:hover {
+        .form-hint span.link:hover,
+        .config-note span.link:hover {
             text-decoration: underline;
         }
 
         /* ── Start button ── */
+
+        .help-hint {
+            margin-top: var(--space-sm);
+            text-align: center;
+            font-size: 11px;
+            color: var(--text-secondary);
+        }
+
+        .help-hint kbd {
+            font-family: var(--font);
+            font-size: 10px;
+            line-height: 1;
+            padding: 2px 5px;
+            margin: 0 1px;
+            border-radius: 3px;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid var(--border-strong);
+            color: var(--text-primary);
+        }
 
         .start-button {
             position: relative;
@@ -480,9 +520,11 @@ export class MainView extends LitElement {
         selectedProfile: { type: String },
         onProfileChange: { type: Function },
         isInitializing: { type: Boolean },
+        onNavigate: { type: Function },
         // Internal state
         _geminiKey: { state: true },
         _geminiModel: { state: true },
+        _classifierModel: { state: true },
         _keyError: { state: true },
     };
 
@@ -490,12 +532,14 @@ export class MainView extends LitElement {
         super();
         this.onStart = () => {};
         this.onExternalLink = () => {};
-        this.selectedProfile = 'interview';
+        this.selectedProfile = 'oa';
         this.onProfileChange = () => {};
         this.isInitializing = false;
 
+        this.onNavigate = () => {};
         this._geminiKey = '';
         this._geminiModel = DEFAULT_GEMINI_MODEL;
+        this._classifierModel = DEFAULT_CLASSIFIER_MODEL;
         this._keyError = false;
 
         this._animId = null;
@@ -512,6 +556,7 @@ export class MainView extends LitElement {
             const prefs = await onlyFaang.storage.getPreferences();
             this._geminiKey = (await onlyFaang.storage.getApiKey().catch(() => '')) || '';
             this._geminiModel = prefs.selectedGeminiModel || DEFAULT_GEMINI_MODEL;
+            this._classifierModel = prefs.classifierModel || DEFAULT_CLASSIFIER_MODEL;
             this.requestUpdate();
         } catch (e) {
             console.error('Error loading MainView storage:', e);
@@ -549,6 +594,12 @@ export class MainView extends LitElement {
     async _saveGeminiModel(val) {
         this._geminiModel = val;
         await onlyFaang.storage.updatePreference('selectedGeminiModel', val);
+        this.requestUpdate();
+    }
+
+    async _saveClassifierModel(val) {
+        this._classifierModel = val;
+        await onlyFaang.storage.updatePreference('classifierModel', val);
         this.requestUpdate();
     }
 
@@ -643,6 +694,14 @@ export class MainView extends LitElement {
         `;
     }
 
+    // Points at the shortcuts overlay, which is otherwise undiscoverable.
+    _renderHelpHint() {
+        const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+        return html`
+            <div class="help-hint">Need the controls? Press <kbd>${isMac ? '⌘' : 'Ctrl'}</kbd><kbd>/</kbd> any time to show all shortcuts.</div>
+        `;
+    }
+
     _renderConfigChevron() {
         return html`
             <svg class="config-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -683,17 +742,40 @@ export class MainView extends LitElement {
                         </div>
 
                         <div class="form-group">
-                            <label class="form-label">Model</label>
+                            <label class="form-label">Answer &amp; search</label>
+                            <div class="form-desc">
+                                Writes the actual answer — solves the question, searches the web, and replies to anything you type. Pick a stronger
+                                model here for better answers.
+                            </div>
                             <select class="control" .value=${this._geminiModel} @change=${e => this._saveGeminiModel(e.target.value)}>
                                 ${GEMINI_MODELS.map(m => html`<option value=${m.value} ?selected=${m.value === this._geminiModel}>${m.label}</option>`)}
                             </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label">Classifier</label>
+                            <div class="form-desc">
+                                Only decides whether a screenshot is a coding question or a multiple-choice one, so the right approach is used. An
+                                easy job — a cheap, fast model is enough.
+                            </div>
+                            <select class="control" .value=${this._classifierModel} @change=${e => this._saveClassifierModel(e.target.value)}>
+                                ${GEMINI_MODELS.map(
+                                    m => html`<option value=${m.value} ?selected=${m.value === this._classifierModel}>${m.label}</option>`
+                                )}
+                            </select>
+                        </div>
+
+                        <div class="config-note">
+                            Only models verified to support both image input and Google Search are listed — the pipeline needs both.
+                            <span class="link" @click=${() => this.onNavigate('models')}>Check the Models tab</span>
+                            to see everything your API key can access.
                         </div>
 
                         <div class="config-note">Nothing is captured until you send a message or press the screenshot shortcut.</div>
                     </div>
                 </details>
 
-                ${this._renderStartButton()}
+                ${this._renderStartButton()} ${this._renderHelpHint()}
             </div>
         `;
     }
