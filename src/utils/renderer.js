@@ -94,7 +94,7 @@ async function loadPreferencesCache() {
 // Initialize preferences cache
 loadPreferencesCache();
 
-async function initializeGemini(profile = 'interview') {
+async function initializeGemini(profile = 'oa') {
     const apiKey = await storage.getApiKey();
     if (!apiKey) {
         onlyFaang.setStatus('error');
@@ -115,68 +115,49 @@ ipcRenderer.on('update-status', (event, status) => {
     onlyFaang.setStatus(status);
 });
 
-const MANUAL_SCREENSHOT_PROMPT = `Help me on this page, give me the answer no bs, complete answer.
-So if its a code question, give me the approach in few bullet points, then the entire code. Also if theres anything else i need to know, tell me.
-If its a question about the website, give me the answer no bs, complete answer.
-If its a mcq question, give me the answer no bs, complete answer.`;
-
-async function captureManualScreenshot(imageQuality = null) {
-    console.log('Manual screenshot triggered');
+// Grabs a single frame on demand and RETURNS it — nothing is sent. The caller
+// decides whether it gets staged for review or sent immediately.
+async function captureScreenshotData(imageQuality = null) {
     const quality = imageQuality || currentImageQuality;
 
-    // Grab a single frame on demand — nothing is captured between shortcut presses
     const shot = await ipcRenderer.invoke('capture-screenshot', quality);
     if (!shot.success) {
-        console.error('Failed to capture screenshot:', shot.error);
-        onlyFaang.addNewResponse(`Error: ${shot.error}`);
-        return;
+        console.error('[capture] failed:', shot.error);
+        return null;
     }
 
     const base64data = shot.data;
     if (!base64data || base64data.length < 100) {
-        console.error('Invalid base64 data generated');
-        return;
+        console.error('[capture] invalid base64 data generated');
+        return null;
     }
 
-    console.log(`Sending image: ~${Math.round(base64data.length / 1024)}KB`);
+    console.log(`[capture] captured ~${Math.round(base64data.length / 1024)}KB`);
+    return base64data;
+}
 
-    // Send image with prompt to HTTP API (response streams via IPC events)
-    const result = await ipcRenderer.invoke('send-image-content', {
-        data: base64data,
-        prompt: MANUAL_SCREENSHOT_PROMPT,
-    });
+// The single send path. Main decides which pipeline runs from the active
+// question's phase — the renderer only supplies what the user assembled.
+async function sendQuestionInput({ images = [], text = '' } = {}) {
+    if (images.length === 0 && !text.trim()) {
+        console.warn('[send] nothing to send');
+        return { success: false, error: 'Nothing to send' };
+    }
 
-    if (result.success) {
-        console.log(`Image response completed from ${result.model}`);
-        // Response already displayed via streaming events (new-response/update-response)
-    } else {
-        console.error('Failed to get image response:', result.error);
+    console.log(`[send] ${images.length} image(s), ${text.trim().length} chars of text`);
+
+    const result = await ipcRenderer.invoke('send-question-input', { images, text });
+
+    if (!result.success) {
+        console.error('[send] failed:', result.error);
         onlyFaang.addNewResponse(`Error: ${result.error}`);
     }
+    return result;
 }
 
 // Expose functions to global scope for external access
-window.captureManualScreenshot = captureManualScreenshot;
-
-async function sendTextMessage(text) {
-    if (!text || text.trim().length === 0) {
-        console.warn('Cannot send empty text message');
-        return { success: false, error: 'Empty message' };
-    }
-
-    try {
-        const result = await ipcRenderer.invoke('send-text-message', text);
-        if (result.success) {
-            console.log('Text message sent successfully');
-        } else {
-            console.error('Failed to send text message:', result.error);
-        }
-        return result;
-    } catch (error) {
-        console.error('Error sending text message:', error);
-        return { success: false, error: error.message };
-    }
-}
+window.captureScreenshotData = captureScreenshotData;
+window.sendQuestionInput = sendQuestionInput;
 
 // Listen for conversation data from main process and save to storage
 ipcRenderer.on('save-conversation-turn', async (event, data) => {
@@ -229,7 +210,9 @@ function handleShortcut(shortcutKey) {
         if (currentView === 'main') {
             onlyFaang.element().handleStart();
         } else {
-            captureManualScreenshot();
+            // Go through the view's own handler so the shortcut and the button
+            // behave identically — echo, spinner and all.
+            onlyFaang.element().triggerScreenAnalysis();
         }
     }
 }
@@ -535,9 +518,12 @@ const onlyFaang = {
 
     // Core functionality
     initializeGemini,
-    captureManualScreenshot,
-    sendTextMessage,
+    captureScreenshotData,
+    sendQuestionInput,
     handleShortcut,
+
+    // Models available under the configured API key
+    listAvailableModels: async () => ipcRenderer.invoke('list-available-models'),
 
     // Storage API
     storage,
