@@ -32,20 +32,46 @@
     "license": "GPL-3.0",
     "dependencies": {
         "@google/genai": "^1.2.0",
-        "electron-squirrel-startup": "^1.0.1",
-        "ws": "^8.19.0"
+        "@langchain/core": "^1.2.5",
+        "@langchain/langgraph": "^1.4.9",
+        "electron-squirrel-startup": "^1.0.1"
     },
     "devDependencies": {
-        "@electron-forge/cli": "^7.8.1",
-        "@electron-forge/maker-deb": "^7.8.1",
-        "@electron-forge/maker-dmg": "^7.8.1",
-        "@electron-forge/maker-rpm": "^7.8.1",
-        "@electron-forge/maker-squirrel": "^7.8.1",
-        "@electron-forge/maker-zip": "^7.8.1",
-        "@electron-forge/plugin-auto-unpack-natives": "^7.8.1",
-        "@electron-forge/plugin-fuses": "^7.8.1",
+        "@electron-forge/cli": "^7.11.2",
+        "@electron-forge/maker-deb": "^7.11.2",
+        "@electron-forge/maker-dmg": "^7.11.2",
+        "@electron-forge/maker-rpm": "^7.11.2",
+        "@electron-forge/maker-squirrel": "^7.11.2",
+        "@electron-forge/maker-zip": "^7.11.2",
+        "@electron-forge/plugin-auto-unpack-natives": "^7.11.2",
+        "@electron-forge/plugin-fuses": "^7.11.2",
         "@electron/fuses": "^1.8.0",
         "@reforged/maker-appimage": "^5.0.0",
-        "electron": "^30.0.5"
+        "electron": "^43.3.0"
+    },
+    "overrides": {
+        "brace-expansion": "^1.1.18",
+        "minimatch": "^9.0.9",
+        "tar": "^7.5.22",
+        "tmp": "^0.2.7",
+        "ws": "^8.21.3",
+        "uuid": "^11.1.1",
+        "lodash": "^4.18.1",
+        "qs": "^6.15.3",
+        "ajv": "^8.20.0",
+        "path-to-regexp": "^8.4.2",
+        "image-size": "^1.2.1",
+        "ip-address": "^10.4.0",
+        "jws": "^4.0.1",
+        "@xmldom/xmldom": "^0.9.10",
+        "picomatch": "^4.0.5",
+        "body-parser": "^2.3.0",
+        "@modelcontextprotocol/sdk": "^1.30.0",
+        "@electron/asar": {
+            "minimatch": "^3.1.5"
+        },
+        "glob": {
+            "minimatch": "^3.1.5"
+        }
     }
 }
