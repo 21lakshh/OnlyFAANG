@@ -247,6 +247,7 @@ export class AppHeader extends LitElement {
             customize: 'Customize',
             help: 'Help & Shortcuts',
             history: 'Conversation History',
+            models: 'Available Models',
             advanced: 'Advanced Tools',
             assistant: 'OnlyFAANG',
         };
@@ -267,7 +268,7 @@ export class AppHeader extends LitElement {
     }
 
     isNavigationView() {
-        const navigationViews = ['customize', 'help', 'history', 'advanced'];
+        const navigationViews = ['customize', 'help', 'history', 'models', 'advanced'];
         return navigationViews.includes(this.currentView);
     }
 

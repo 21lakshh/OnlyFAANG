@@ -5,6 +5,7 @@ if (require('electron-squirrel-startup')) {
 const { app, BrowserWindow, shell, ipcMain } = require('electron');
 const { createWindow, updateGlobalShortcuts } = require('./utils/window');
 const { setupGeminiIpcHandlers, sendToRenderer } = require('./utils/gemini');
+const { setupModelsIpcHandlers } = require('./utils/models');
 const storage = require('./storage');
 
 let mainWindow = null;
@@ -25,6 +26,7 @@ app.whenReady().then(async () => {
     setupGeminiIpcHandlers();
     setupStorageIpcHandlers();
     setupGeneralIpcHandlers();
+    setupModelsIpcHandlers();
 });
 
 app.on('window-all-closed', () => {
