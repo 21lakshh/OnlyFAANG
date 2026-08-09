@@ -88,11 +88,16 @@ function getDefaultKeybinds() {
         toggleVisibility: isMac ? 'Cmd+\\' : 'Ctrl+\\',
         toggleClickThrough: isMac ? 'Cmd+M' : 'Ctrl+M',
         nextStep: isMac ? 'Cmd+Enter' : 'Ctrl+Enter',
-        previousResponse: isMac ? 'Cmd+[' : 'Ctrl+[',
-        nextResponse: isMac ? 'Cmd+]' : 'Ctrl+]',
+        // Deliberately NOT an OS capture bind — macOS owns Cmd+Shift+3/4/5 and
+        // Windows owns Win+Shift+S, so this never fights the tool used to crop.
+        attachScreenshot: isMac ? 'Cmd+Shift+A' : 'Ctrl+Shift+A',
+        previousQuestion: isMac ? 'Cmd+[' : 'Ctrl+[',
+        nextQuestion: isMac ? 'Cmd+]' : 'Ctrl+]',
+        newQuestion: isMac ? 'Cmd+N' : 'Ctrl+N',
         scrollUp: isMac ? 'Cmd+Shift+Up' : 'Ctrl+Shift+Up',
         scrollDown: isMac ? 'Cmd+Shift+Down' : 'Ctrl+Shift+Down',
         emergencyErase: isMac ? 'Cmd+Shift+E' : 'Ctrl+Shift+E',
+        toggleShortcuts: isMac ? 'Cmd+/' : 'Ctrl+/',
     };
 }
 
@@ -201,29 +206,55 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer) {
         }
     }
 
-    // Register previous response shortcut
-    if (keybinds.previousResponse) {
+    // Register attach-screenshot shortcut — stages a frame without sending it
+    if (keybinds.attachScreenshot) {
         try {
-            globalShortcut.register(keybinds.previousResponse, () => {
-                console.log('Previous response shortcut triggered');
-                sendToRenderer('navigate-previous-response');
+            globalShortcut.register(keybinds.attachScreenshot, () => {
+                console.log('Attach screenshot shortcut triggered');
+                sendToRenderer('attach-screenshot');
             });
-            console.log(`Registered previousResponse: ${keybinds.previousResponse}`);
+            console.log(`Registered attachScreenshot: ${keybinds.attachScreenshot}`);
         } catch (error) {
-            console.error(`Failed to register previousResponse (${keybinds.previousResponse}):`, error);
+            console.error(`Failed to register attachScreenshot (${keybinds.attachScreenshot}):`, error);
         }
     }
 
-    // Register next response shortcut
-    if (keybinds.nextResponse) {
+    // Register previous question shortcut
+    if (keybinds.previousQuestion) {
         try {
-            globalShortcut.register(keybinds.nextResponse, () => {
-                console.log('Next response shortcut triggered');
-                sendToRenderer('navigate-next-response');
+            globalShortcut.register(keybinds.previousQuestion, () => {
+                console.log('Previous question shortcut triggered');
+                sendToRenderer('navigate-previous-question');
             });
-            console.log(`Registered nextResponse: ${keybinds.nextResponse}`);
+            console.log(`Registered previousQuestion: ${keybinds.previousQuestion}`);
         } catch (error) {
-            console.error(`Failed to register nextResponse (${keybinds.nextResponse}):`, error);
+            console.error(`Failed to register previousQuestion (${keybinds.previousQuestion}):`, error);
+        }
+    }
+
+    // Register next question shortcut
+    if (keybinds.nextQuestion) {
+        try {
+            globalShortcut.register(keybinds.nextQuestion, () => {
+                console.log('Next question shortcut triggered');
+                sendToRenderer('navigate-next-question');
+            });
+            console.log(`Registered nextQuestion: ${keybinds.nextQuestion}`);
+        } catch (error) {
+            console.error(`Failed to register nextQuestion (${keybinds.nextQuestion}):`, error);
+        }
+    }
+
+    // Register new question shortcut — drops the current question's context
+    if (keybinds.newQuestion) {
+        try {
+            globalShortcut.register(keybinds.newQuestion, () => {
+                console.log('New question shortcut triggered');
+                sendToRenderer('start-new-question');
+            });
+            console.log(`Registered newQuestion: ${keybinds.newQuestion}`);
+        } catch (error) {
+            console.error(`Failed to register newQuestion (${keybinds.newQuestion}):`, error);
         }
     }
 
@@ -274,6 +305,28 @@ function updateGlobalShortcuts(keybinds, mainWindow, sendToRenderer) {
             console.error(`Failed to register emergencyErase (${keybinds.emergencyErase}):`, error);
         }
     }
+
+    // Register the shortcuts cheat-sheet overlay. Global rather than renderer-side
+    // so it also works while the window is click-through or unfocused.
+    if (keybinds.toggleShortcuts) {
+        try {
+            globalShortcut.register(keybinds.toggleShortcuts, () => {
+                if (mainWindow.isDestroyed()) return;
+                // Toggling it on while hidden would otherwise be a silent no-op
+                if (!mainWindow.isVisible()) {
+                    mainWindow.showInactive();
+                }
+                sendToRenderer('toggle-shortcuts-overlay');
+            });
+            console.log(`Registered toggleShortcuts: ${keybinds.toggleShortcuts}`);
+        } catch (error) {
+            console.error(`Failed to register toggleShortcuts (${keybinds.toggleShortcuts}):`, error);
+        }
+    }
+
+    // The overlay renders whatever is actually registered, so push the resolved
+    // set to the renderer instead of letting it guess from its own defaults.
+    sendToRenderer('keybinds-updated', keybinds);
 }
 
 function setupWindowIpcHandlers(mainWindow, sendToRenderer) {
