@@ -9,6 +9,14 @@ const DEFAULT_MODEL = 'gemini-3.6-flash';
 // Keep the resent context bounded — HTTP calls resend the whole history each turn
 const MAX_HISTORY_CHARS = 42000;
 
+// Screenshots the user may attach to one turn. Enough for a scrolled problem
+// statement or a judge panel plus the failing code, without ballooning the
+// payload on every debug round.
+const MAX_ATTACHED_IMAGES = 3;
+
+// Used when a screenshot is sent with no accompanying text.
+const MANUAL_ANALYSIS_PROMPT = 'Answer the question shown in these screenshots.';
+
 // Conversation tracking variables
 let currentSessionId = null;
 let conversationHistory = [];
@@ -20,8 +28,39 @@ let currentModel = DEFAULT_MODEL;
 let currentTools = [];
 let sessionActive = false;
 
-// Contents sent to the model: [{ role: 'user' | 'model', parts: [...] }]
-let modelContents = [];
+// A session is a list of independent questions rather than one running
+// conversation. Each question owns its own contents, so answering question 3
+// never sees question 1 — which is how an OA actually works, and keeps the
+// resent payload small. Follow-ups attach to whichever question is active.
+// Shape: [{ id, contents: [{ role: 'user' | 'model', parts: [...] }] }]
+let questions = [];
+let activeQuestionIndex = -1;
+
+// Starts a fresh, empty context and makes it active. Returns its index.
+//
+// `phase` drives which pipeline a send goes to:
+//   fresh     — not analysed yet; the full question pipeline runs (once)
+//   debugging — a coding question was answered; sends go to the debugger
+//   answered  — an MCQ was answered; sends are plain follow-ups
+function startNewQuestion() {
+    questions.push({ id: `q${Date.now()}`, contents: [], phase: 'fresh', questionType: null });
+    activeQuestionIndex = questions.length - 1;
+    console.log(`[question] new question ${activeQuestionIndex + 1} of ${questions.length} — phase: fresh`);
+    return activeQuestionIndex;
+}
+
+// Follow-ups and screenshots land on the question the user is viewing, so
+// navigating back and asking again continues that question's context.
+function setActiveQuestion(index) {
+    if (index < 0 || index >= questions.length) return false;
+    activeQuestionIndex = index;
+    return true;
+}
+
+function getActiveQuestion() {
+    if (activeQuestionIndex < 0) startNewQuestion();
+    return questions[activeQuestionIndex];
+}
 
 function sendToRenderer(channel, data) {
     const windows = BrowserWindow.getAllWindows();
@@ -36,7 +75,9 @@ function initializeNewSession(profile = null, customPrompt = null) {
     startTransportLog(currentSessionId);
     conversationHistory = [];
     screenAnalysisHistory = [];
-    modelContents = [];
+    questions = [];
+    activeQuestionIndex = -1;
+    startNewQuestion();
     currentProfile = profile;
     currentCustomPrompt = customPrompt;
     console.log('New conversation session started:', currentSessionId, 'profile:', profile);
@@ -103,6 +144,59 @@ function getCurrentSessionData() {
         sessionId: currentSessionId,
         history: conversationHistory,
     };
+}
+
+function isSessionActive() {
+    return sessionActive;
+}
+
+// Records a finished screenshot turn. The OA pipeline runs its own multi-step
+// flow instead of sendMessageToGemini, so it calls this to land the result in
+// the same history and persistence path every other turn uses.
+function recordScreenTurn(images, questionText, finalAnswer, model, questionType = null) {
+    const parts = toImageParts(images);
+    parts.push({ text: questionText });
+
+    const question = getActiveQuestion();
+    question.contents.push({ role: 'user', parts });
+    question.contents = trimModelContents(question.contents);
+    question.contents.push({ role: 'model', parts: [{ text: finalAnswer }] });
+
+    // The analysis pipeline runs once per question. Recording its result is
+    // what closes that door and opens the debugger.
+    if (questionType) {
+        question.questionType = questionType;
+        question.phase = questionType === 'coding' ? 'debugging' : 'answered';
+        console.log(`[question] question ${activeQuestionIndex + 1} -> phase: ${question.phase} (${questionType})`);
+        sendToRenderer('question-phase-changed', { index: activeQuestionIndex, phase: question.phase, questionType });
+    }
+
+    saveScreenAnalysis(questionText, finalAnswer, model);
+}
+
+// Records a finished repair turn. Mirrors recordScreenTurn but keeps the
+// question in debugging phase and uses the pinned-anchor trim, so the original
+// problem statement survives however many rounds it takes.
+function recordDebugTurn(images, userText, finalAnswer, model) {
+    const parts = toImageParts(images);
+    parts.push({ text: userText });
+
+    const question = getActiveQuestion();
+    question.contents.push({ role: 'user', parts });
+    question.contents = trimDebugContents(question.contents);
+    question.contents.push({ role: 'model', parts: [{ text: finalAnswer }] });
+
+    saveScreenAnalysis(userText, finalAnswer, model);
+}
+
+function getActiveQuestionPhase() {
+    return activeQuestionIndex < 0 ? 'fresh' : questions[activeQuestionIndex].phase;
+}
+
+// The debugger reads the question's history to build its request; it does not
+// mutate it (recordDebugTurn does that once an answer is in hand).
+function getActiveQuestionContents() {
+    return getActiveQuestion().contents;
 }
 
 async function getEnabledTools() {
@@ -189,8 +283,78 @@ function trimModelContents(contents, maxChars = MAX_HISTORY_CHARS) {
     return trimmed;
 }
 
+// Debugger-mode trimming. trimModelContents keeps the NEWEST turns and drops
+// the oldest, which in a debug thread means the original problem screenshot —
+// the one thing the debugger must never lose — is evicted first. A few repair
+// rounds in, the model would be fixing code whose requirements it can no longer
+// see.
+//
+// So: pin the first user turn, fill the rest of the budget from the newest
+// turns backwards, and strip images from everything in between. That bounds a
+// request at 1 problem screenshot + MAX_ATTACHED_IMAGES current ones, however
+// many rounds have happened.
+function trimDebugContents(contents, maxChars = MAX_HISTORY_CHARS) {
+    if (!contents || contents.length <= 2) return contents || [];
+
+    const anchor = contents[0];
+    const rest = contents.slice(1);
+
+    let totalChars = contentChars(anchor);
+    const kept = [];
+
+    for (let i = rest.length - 1; i >= 0; i--) {
+        const entry = rest[i];
+        const entryChars = contentChars(entry);
+        if (kept.length > 0 && totalChars + entryChars > maxChars) break;
+        totalChars += entryChars;
+        kept.unshift(entry);
+    }
+
+    // Only the anchor and the newest user turn keep their images.
+    const lastUserIndex = kept.map(entry => entry.role).lastIndexOf('user');
+    const trimmed = kept.map((entry, i) => (i === lastUserIndex ? entry : stripImages(entry)));
+
+    const dropped = rest.length - kept.length;
+    if (dropped > 0) {
+        console.log(`[debug] context: pinned the problem statement, dropped ${dropped} older turn(s) to fit the budget`);
+    }
+
+    return [anchor, ...trimmed];
+}
+
+function stripImages(entry) {
+    const textParts = (entry.parts || []).filter(part => !part.inlineData);
+    // A turn that was nothing but images still needs a part, or the API rejects it
+    if (textParts.length === 0) return { role: entry.role, parts: [{ text: '(screenshot from an earlier turn)' }] };
+    return { role: entry.role, parts: textParts };
+}
+
+function toImageParts(images) {
+    return (images || []).filter(Boolean).map(data => ({ inlineData: { mimeType: 'image/jpeg', data } }));
+}
+
+// Renderer input crosses the IPC boundary, so it is validated rather than
+// trusted: strings only, big enough to be a real frame, capped at the limit.
+function validateImages(images) {
+    if (!Array.isArray(images)) return [];
+    const valid = [];
+    for (const data of images) {
+        if (typeof data !== 'string' || data.length < 100) {
+            console.warn('[route] dropped an invalid image attachment');
+            continue;
+        }
+        if (Buffer.from(data, 'base64').length < 1000) {
+            console.warn('[route] dropped an image attachment that was too small to be a real frame');
+            continue;
+        }
+        valid.push(data);
+        if (valid.length === MAX_ATTACHED_IMAGES) break;
+    }
+    return valid;
+}
+
 // No socket to open — a session is just prompt + model + fresh history
-async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'interview', model = DEFAULT_MODEL) {
+async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'oa', model = DEFAULT_MODEL) {
     sendToRenderer('session-initializing', true);
 
     try {
@@ -219,9 +383,11 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
     }
 }
 
-// The single request path. `imageBase64` is optional; when present the turn is
-// treated as a screen analysis rather than a plain conversation turn.
-async function sendMessageToGemini(text, imageBase64 = null) {
+// The plain single-call path: MCQ follow-ups, text-only sends on a fresh
+// question, and the fallback whenever a pipeline fails. `images` accepts a
+// single base64 string or an array; when present the turn is treated as a
+// screen analysis rather than a plain conversation turn.
+async function sendMessageToGemini(text, images = null) {
     if (!sessionActive) {
         return { success: false, error: 'No active session' };
     }
@@ -231,25 +397,25 @@ async function sendMessageToGemini(text, imageBase64 = null) {
         return { success: false, error: 'No API key configured' };
     }
 
-    const parts = [];
-    if (imageBase64) {
-        parts.push({ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } });
-    }
+    const imageList = Array.isArray(images) ? images : images ? [images] : [];
+    const parts = toImageParts(imageList);
     parts.push({ text });
 
-    const userEntry = { role: 'user', parts };
-    modelContents.push(userEntry);
-    modelContents = trimModelContents(modelContents);
+    const question = getActiveQuestion();
+    question.contents.push({ role: 'user', parts });
+    // Debug threads must keep the problem statement pinned; everything else can
+    // use the plain newest-wins trim.
+    question.contents = question.phase === 'debugging' ? trimDebugContents(question.contents) : trimModelContents(question.contents);
 
     try {
         const ai = new GoogleGenAI({ apiKey });
 
-        console.log(`Sending ${imageBase64 ? 'image + text' : 'text'} to ${currentModel} (streaming)...`);
-        logTransportEvent('gemini.request', { model: currentModel, hasImage: Boolean(imageBase64) });
+        console.log(`[chat] sending ${imageList.length} image(s) + text to ${currentModel} (streaming)...`);
+        logTransportEvent('gemini.request', { model: currentModel, imageCount: imageList.length });
 
         const response = await ai.models.generateContentStream({
             model: currentModel,
-            contents: modelContents,
+            contents: question.contents,
             config: {
                 systemInstruction: currentSystemPrompt,
                 ...(currentTools.length > 0 ? { tools: currentTools } : {}),
@@ -269,26 +435,26 @@ async function sendMessageToGemini(text, imageBase64 = null) {
 
         if (!fullText.trim()) {
             // Nothing came back — drop the user turn so it isn't resent forever
-            modelContents.pop();
+            question.contents.pop();
             const message = 'Model returned an empty response.';
             sendToRenderer('new-response', `Error: ${message}`);
             return { success: false, error: message };
         }
 
-        modelContents.push({ role: 'model', parts: [{ text: fullText }] });
+        question.contents.push({ role: 'model', parts: [{ text: fullText }] });
 
-        if (imageBase64) {
+        if (imageList.length > 0) {
             saveScreenAnalysis(text, fullText, currentModel);
         } else {
             saveConversationTurn(text, fullText);
         }
 
-        console.log(`Response completed from ${currentModel}`);
+        console.log(`[chat] response completed from ${currentModel}`);
         sendToRenderer('update-status', 'Ready');
         return { success: true, text: fullText, model: currentModel };
     } catch (error) {
         // Keep history clean so a failed turn doesn't poison the next request
-        modelContents.pop();
+        question.contents.pop();
         console.error('Error calling Gemini:', error);
         sendToRenderer('update-status', 'Error: ' + error.message);
         return { success: false, error: error.message };
@@ -296,7 +462,7 @@ async function sendMessageToGemini(text, imageBase64 = null) {
 }
 
 function setupGeminiIpcHandlers() {
-    ipcMain.handle('initialize-gemini', async (event, apiKey, customPrompt, profile = 'interview', model = DEFAULT_MODEL) => {
+    ipcMain.handle('initialize-gemini', async (event, apiKey, customPrompt, profile = 'oa', model = DEFAULT_MODEL) => {
         return await initializeGeminiSession(apiKey, customPrompt, profile, model);
     });
 
@@ -321,38 +487,57 @@ function setupGeminiIpcHandlers() {
         }
     });
 
-    ipcMain.handle('send-image-content', async (event, { data, prompt }) => {
+    // The single send path. Which pipeline runs is decided here, from the active
+    // question's phase — the renderer never chooses.
+    //
+    //   fresh     + image(s) -> runQuestionPipeline   (the one full analysis)
+    //   fresh     + text     -> sendMessageToGemini   (nothing to classify)
+    //   debugging + anything -> runDebugPipeline
+    //   answered  + anything -> sendMessageToGemini   (MCQ follow-up)
+    ipcMain.handle('send-question-input', async (event, { images = [], text = '' } = {}) => {
         try {
-            if (!data || typeof data !== 'string') {
-                console.error('Invalid image data received');
-                return { success: false, error: 'Invalid image data' };
+            if (!sessionActive) {
+                return { success: false, error: 'No active session' };
             }
 
-            const buffer = Buffer.from(data, 'base64');
-            if (buffer.length < 1000) {
-                console.error(`Image buffer too small: ${buffer.length} bytes`);
-                return { success: false, error: 'Image buffer too small' };
+            const valid = validateImages(images);
+            const trimmedText = typeof text === 'string' ? text.trim() : '';
+
+            if (valid.length === 0 && !trimmedText) {
+                return { success: false, error: 'Nothing to send' };
             }
 
-            return await sendMessageToGemini(prompt, data);
+            const question = getActiveQuestion();
+            console.log(
+                `[route] question ${activeQuestionIndex + 1}, phase '${question.phase}', ` +
+                    `${valid.length} image(s), ${trimmedText ? `${trimmedText.length} chars of text` : 'no text'}`
+            );
+
+            if (question.phase === 'debugging') {
+                console.log('[route] -> debugger');
+                const { runDebugPipeline } = require('./pipeline');
+                return await runDebugPipeline(valid, trimmedText);
+            }
+
+            if (question.phase === 'fresh' && valid.length > 0) {
+                console.log('[route] -> question pipeline (first and only analysis for this question)');
+                const { runQuestionPipeline } = require('./pipeline');
+                return await runQuestionPipeline(valid, trimmedText || MANUAL_ANALYSIS_PROMPT);
+            }
+
+            console.log(`[route] -> plain follow-up (${question.phase === 'answered' ? 'MCQ answered' : 'no screenshot to analyse yet'})`);
+            return await sendMessageToGemini(trimmedText || 'Explain what is on this screen.', valid);
         } catch (error) {
-            console.error('Error sending image:', error);
+            console.error('[route] send failed:', error);
             return { success: false, error: error.message };
         }
-    });
-
-    ipcMain.handle('send-text-message', async (event, text) => {
-        if (!text || typeof text !== 'string' || text.trim().length === 0) {
-            return { success: false, error: 'Invalid text message' };
-        }
-
-        return await sendMessageToGemini(text.trim());
     });
 
     ipcMain.handle('close-session', async event => {
         try {
             sessionActive = false;
-            modelContents = [];
+            questions = [];
+            activeQuestionIndex = -1;
             currentSystemPrompt = null;
             currentTools = [];
             closeTransportLog();
@@ -371,6 +556,30 @@ function setupGeminiIpcHandlers() {
             console.error('Error getting current session:', error);
             return { success: false, error: error.message };
         }
+    });
+
+    // Drops the current question's context and opens an empty one. The session,
+    // system prompt and model all stay as they are.
+    ipcMain.handle('start-new-question', async event => {
+        try {
+            if (!sessionActive) {
+                return { success: false, error: 'No active session' };
+            }
+            const index = startNewQuestion();
+            return { success: true, index, total: questions.length };
+        } catch (error) {
+            console.error('Error starting new question:', error);
+            return { success: false, error: error.message };
+        }
+    });
+
+    // Called when the user navigates between questions, so a follow-up typed
+    // while viewing an older question continues that question.
+    ipcMain.handle('set-active-question', async (event, index) => {
+        if (!Number.isInteger(index)) {
+            return { success: false, error: 'Invalid question index' };
+        }
+        return { success: setActiveQuestion(index) };
     });
 
     ipcMain.handle('start-new-session', async event => {
@@ -406,4 +615,14 @@ module.exports = {
     saveConversationTurn,
     getCurrentSessionData,
     setupGeminiIpcHandlers,
+    isSessionActive,
+    recordScreenTurn,
+    recordDebugTurn,
+    getActiveQuestionPhase,
+    getActiveQuestionContents,
+    startNewQuestion,
+    setActiveQuestion,
+    trimDebugContents,
+    validateImages,
+    MAX_ATTACHED_IMAGES,
 };
