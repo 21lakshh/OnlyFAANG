@@ -195,7 +195,7 @@ export class CustomizeView extends LitElement {
 
     constructor() {
         super();
-        this.selectedProfile = 'interview';
+        this.selectedProfile = 'oa';
         this.selectedImageQuality = 'medium';
         this.layoutMode = 'normal';
         this.keybinds = this.getDefaultKeybinds();
@@ -237,17 +237,6 @@ export class CustomizeView extends LitElement {
         }
     }
 
-    getProfiles() {
-        return [
-            { value: 'interview', name: 'Job Interview' },
-            { value: 'sales', name: 'Sales Call' },
-            { value: 'meeting', name: 'Business Meeting' },
-            { value: 'presentation', name: 'Presentation' },
-            { value: 'negotiation', name: 'Negotiation' },
-            { value: 'exam', name: 'Exam Assistant' },
-        ];
-    }
-
     getDefaultKeybinds() {
         const isMac = onlyFaang.isMacOS || navigator.platform.includes('Mac');
         return {
@@ -258,10 +247,13 @@ export class CustomizeView extends LitElement {
             toggleVisibility: isMac ? 'Cmd+\\' : 'Ctrl+\\',
             toggleClickThrough: isMac ? 'Cmd+M' : 'Ctrl+M',
             nextStep: isMac ? 'Cmd+Enter' : 'Ctrl+Enter',
-            previousResponse: isMac ? 'Cmd+[' : 'Ctrl+[',
-            nextResponse: isMac ? 'Cmd+]' : 'Ctrl+]',
+            attachScreenshot: isMac ? 'Cmd+Shift+A' : 'Ctrl+Shift+A',
+            previousQuestion: isMac ? 'Cmd+[' : 'Ctrl+[',
+            nextQuestion: isMac ? 'Cmd+]' : 'Ctrl+]',
+            newQuestion: isMac ? 'Cmd+N' : 'Ctrl+N',
             scrollUp: isMac ? 'Cmd+Shift+Up' : 'Ctrl+Shift+Up',
             scrollDown: isMac ? 'Cmd+Shift+Down' : 'Ctrl+Shift+Down',
+            toggleShortcuts: isMac ? 'Cmd+/' : 'Ctrl+/',
         };
     }
 
@@ -273,11 +265,14 @@ export class CustomizeView extends LitElement {
             { key: 'moveRight', name: 'Move Window Right', description: 'Move the app window right' },
             { key: 'toggleVisibility', name: 'Toggle Visibility', description: 'Show or hide the app window' },
             { key: 'toggleClickThrough', name: 'Toggle Click-through', description: 'Enable or disable click-through mode' },
-            { key: 'nextStep', name: 'Ask Next Step', description: 'Take screenshot and ask for next step' },
-            { key: 'previousResponse', name: 'Previous Response', description: 'Move to previous AI response' },
-            { key: 'nextResponse', name: 'Next Response', description: 'Move to next AI response' },
+            { key: 'nextStep', name: 'Send (Analyze)', description: 'Send; captures a screenshot if none attached' },
+            { key: 'attachScreenshot', name: 'Attach Screenshot', description: 'Attach the current screen without sending (max 3)' },
+            { key: 'newQuestion', name: 'New Question', description: 'Start a new question with fresh context' },
+            { key: 'previousQuestion', name: 'Previous Question', description: 'Move to the previous question' },
+            { key: 'nextQuestion', name: 'Next Question', description: 'Move to the next question' },
             { key: 'scrollUp', name: 'Scroll Response Up', description: 'Scroll response content upward' },
             { key: 'scrollDown', name: 'Scroll Response Down', description: 'Scroll response content downward' },
+            { key: 'toggleShortcuts', name: 'Show Shortcuts', description: 'Show or hide the shortcuts overlay' },
         ];
     }
 
@@ -287,11 +282,6 @@ export class CustomizeView extends LitElement {
             const { ipcRenderer } = window.require('electron');
             ipcRenderer.send('update-keybinds', this.keybinds);
         }
-    }
-
-    handleProfileSelect(e) {
-        this.selectedProfile = e.target.value;
-        this.onProfileChange(this.selectedProfile);
     }
 
     handleImageQualitySelect(e) {
@@ -429,7 +419,7 @@ export class CustomizeView extends LitElement {
             // Restore all preferences to defaults
             const defaults = {
                 customPrompt: '',
-                selectedProfile: 'interview',
+                selectedProfile: 'oa',
                 selectedImageQuality: 'medium',
                 fontSize: 20,
                 backgroundTransparency: 0.8,

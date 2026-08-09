@@ -127,8 +127,11 @@ export class HelpView extends LitElement {
             toggleVisibility: isMac ? 'Cmd+\\' : 'Ctrl+\\',
             toggleClickThrough: isMac ? 'Cmd+M' : 'Ctrl+M',
             nextStep: isMac ? 'Cmd+Enter' : 'Ctrl+Enter',
-            previousResponse: isMac ? 'Cmd+[' : 'Ctrl+[',
-            nextResponse: isMac ? 'Cmd+]' : 'Ctrl+]',
+            attachScreenshot: isMac ? 'Cmd+Shift+A' : 'Ctrl+Shift+A',
+            previousQuestion: isMac ? 'Cmd+[' : 'Ctrl+[',
+            nextQuestion: isMac ? 'Cmd+]' : 'Ctrl+]',
+            newQuestion: isMac ? 'Cmd+N' : 'Ctrl+N',
+            toggleShortcuts: isMac ? 'Cmd+\/' : 'Ctrl+\/',
             scrollUp: isMac ? 'Cmd+Shift+Up' : 'Ctrl+Shift+Up',
             scrollDown: isMac ? 'Cmd+Shift+Down' : 'Ctrl+Shift+Down',
         };
@@ -150,11 +153,14 @@ export class HelpView extends LitElement {
             ['Move Window Right', this.keybinds.moveRight],
             ['Toggle Visibility', this.keybinds.toggleVisibility],
             ['Toggle Click-through', this.keybinds.toggleClickThrough],
-            ['Ask Next Step', this.keybinds.nextStep],
-            ['Previous Response', this.keybinds.previousResponse],
-            ['Next Response', this.keybinds.nextResponse],
-            ['Scroll Response Up', this.keybinds.scrollUp],
-            ['Scroll Response Down', this.keybinds.scrollDown],
+            ['Send (Analyze)', this.keybinds.nextStep],
+            ['Attach Screenshot', this.keybinds.attachScreenshot],
+            ['New Question', this.keybinds.newQuestion],
+            ['Previous Question', this.keybinds.previousQuestion],
+            ['Next Question', this.keybinds.nextQuestion],
+            ['Scroll Answer Up', this.keybinds.scrollUp],
+            ['Scroll Answer Down', this.keybinds.scrollDown],
+            ['Show All Shortcuts', this.keybinds.toggleShortcuts],
         ];
 
         return html`
