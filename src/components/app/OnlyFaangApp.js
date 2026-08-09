@@ -6,6 +6,12 @@ import { HistoryView } from '../views/HistoryView.js';
 import { AssistantView } from '../views/AssistantView.js';
 import { OnboardingView } from '../views/OnboardingView.js';
 import { AICustomizeView } from '../views/AICustomizeView.js';
+import { ModelsView } from '../views/ModelsView.js';
+import { ShortcutsOverlay } from './ShortcutsOverlay.js';
+import { HowItWorksView } from '../views/HowItWorksView.js';
+
+// Mirrors MAX_ATTACHED_IMAGES in gemini.js, which enforces it on the main side.
+const MAX_STAGED_IMAGES = 3;
 
 export class OnlyFaangApp extends LitElement {
     static styles = css`
@@ -369,12 +375,12 @@ export class OnlyFaangApp extends LitElement {
     static properties = {
         currentView: { type: String },
         statusText: { type: String },
-        startTime: { type: Number },
         isRecording: { type: Boolean },
         sessionActive: { type: Boolean },
         selectedProfile: { type: String },
-        responses: { type: Array },
-        currentResponseIndex: { type: Number },
+        // Mirrors the main process's question list: [{ id, responses: [] }]
+        questions: { type: Array },
+        currentQuestionIndex: { type: Number },
         selectedImageQuality: { type: String },
         layoutMode: { type: String },
         _viewInstances: { type: Object, state: true },
@@ -383,29 +389,41 @@ export class OnlyFaangApp extends LitElement {
         shouldAnimateResponse: { type: Boolean },
         _storageLoaded: { state: true },
         _updateAvailable: { state: true },
+        _shortcutsVisible: { state: true },
+        _keybinds: { state: true },
+        // Frames attached but not yet sent
+        _stagedImages: { state: true },
     };
 
     constructor() {
         super();
         this.currentView = 'main';
         this.statusText = '';
-        this.startTime = null;
         this.isRecording = false;
         this.sessionActive = false;
-        this.selectedProfile = 'interview';
+        this.selectedProfile = 'oa';
         this.selectedImageQuality = 'medium';
         this.layoutMode = 'normal';
-        this.responses = [];
-        this.currentResponseIndex = -1;
+        this.questions = [];
+        this.currentQuestionIndex = -1;
         this._viewInstances = new Map();
         this._isClickThrough = false;
         this._awaitingNewResponse = false;
         this._currentResponseIsComplete = true;
         this.shouldAnimateResponse = false;
         this._storageLoaded = false;
-        this._timerInterval = null;
         this._updateAvailable = false;
         this._localVersion = '';
+        this._shortcutsVisible = false;
+        this._stagedImages = [];
+        // Replaced by the resolved set main sends on 'keybinds-updated'
+        this._keybinds = this._defaultKeybinds();
+        this._onOverlayKeyDown = e => {
+            if (e.key === 'Escape' && this._shortcutsVisible) {
+                e.preventDefault();
+                this._shortcutsVisible = false;
+            }
+        };
 
         this._loadFromStorage();
         this._checkForUpdates();
@@ -439,7 +457,7 @@ export class OnlyFaangApp extends LitElement {
             const [config, prefs] = await Promise.all([onlyFaang.storage.getConfig(), onlyFaang.storage.getPreferences()]);
 
             this.currentView = config.onboarded ? 'main' : 'onboarding';
-            this.selectedProfile = prefs.selectedProfile || 'interview';
+            this.selectedProfile = prefs.selectedProfile || 'oa';
             this.selectedImageQuality = prefs.selectedImageQuality || 'medium';
             this.layoutMode = config.layout || 'normal';
 
@@ -463,46 +481,79 @@ export class OnlyFaangApp extends LitElement {
             ipcRenderer.on('click-through-toggled', (_, isEnabled) => {
                 this._isClickThrough = isEnabled;
             });
+            ipcRenderer.on('keybinds-updated', (_, keybinds) => {
+                this._keybinds = { ...this._defaultKeybinds(), ...keybinds };
+            });
+            ipcRenderer.on('toggle-shortcuts-overlay', () => {
+                this._shortcutsVisible = !this._shortcutsVisible;
+            });
+            ipcRenderer.on('start-new-question', () => this.handleNewQuestion());
+            ipcRenderer.on('attach-screenshot', () => this.handleAttachScreenshot());
+            ipcRenderer.on('question-phase-changed', (_, { index, phase, questionType }) => {
+                this.questions = this.questions.map((question, i) => (i === index ? { ...question, phase, questionType } : question));
+                this.requestUpdate();
+            });
         }
+
+        window.addEventListener('keydown', this._onOverlayKeyDown);
+    }
+
+    // Fallback only — mirrors getDefaultKeybinds() in src/utils/window.js so the
+    // overlay can render before main has broadcast the registered set.
+    _defaultKeybinds() {
+        const isMac = this._isMac();
+        return {
+            moveUp: isMac ? 'Alt+Up' : 'Ctrl+Up',
+            moveDown: isMac ? 'Alt+Down' : 'Ctrl+Down',
+            moveLeft: isMac ? 'Alt+Left' : 'Ctrl+Left',
+            moveRight: isMac ? 'Alt+Right' : 'Ctrl+Right',
+            toggleVisibility: isMac ? 'Cmd+\\' : 'Ctrl+\\',
+            toggleClickThrough: isMac ? 'Cmd+M' : 'Ctrl+M',
+            nextStep: isMac ? 'Cmd+Enter' : 'Ctrl+Enter',
+            attachScreenshot: isMac ? 'Cmd+Shift+A' : 'Ctrl+Shift+A',
+            previousQuestion: isMac ? 'Cmd+[' : 'Ctrl+[',
+            nextQuestion: isMac ? 'Cmd+]' : 'Ctrl+]',
+            newQuestion: isMac ? 'Cmd+N' : 'Ctrl+N',
+            scrollUp: isMac ? 'Cmd+Shift+Up' : 'Ctrl+Shift+Up',
+            scrollDown: isMac ? 'Cmd+Shift+Down' : 'Ctrl+Shift+Down',
+            emergencyErase: isMac ? 'Cmd+Shift+E' : 'Ctrl+Shift+E',
+            toggleShortcuts: isMac ? 'Cmd+/' : 'Ctrl+/',
+        };
+    }
+
+    _isMac() {
+        return Boolean(window.onlyFaang?.isMacOS) || navigator.platform.includes('Mac');
+    }
+
+    _renderShortcutsOverlay() {
+        if (!this._shortcutsVisible) return '';
+        return html`
+            <shortcuts-overlay
+                .keybinds=${this._keybinds}
+                .isMac=${this._isMac()}
+                @click=${() => {
+                    this._shortcutsVisible = false;
+                }}
+            ></shortcuts-overlay>
+        `;
     }
 
     disconnectedCallback() {
         super.disconnectedCallback();
-        this._stopTimer();
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
             ipcRenderer.removeAllListeners('new-response');
             ipcRenderer.removeAllListeners('update-response');
             ipcRenderer.removeAllListeners('update-status');
             ipcRenderer.removeAllListeners('click-through-toggled');
+            ipcRenderer.removeAllListeners('keybinds-updated');
+            ipcRenderer.removeAllListeners('toggle-shortcuts-overlay');
+            ipcRenderer.removeAllListeners('start-new-question');
+            ipcRenderer.removeAllListeners('attach-screenshot');
+            ipcRenderer.removeAllListeners('question-phase-changed');
         }
-    }
 
-    // ── Timer ──
-
-    _startTimer() {
-        this._stopTimer();
-        if (this.startTime) {
-            this._timerInterval = setInterval(() => this.requestUpdate(), 1000);
-        }
-    }
-
-    _stopTimer() {
-        if (this._timerInterval) {
-            clearInterval(this._timerInterval);
-            this._timerInterval = null;
-        }
-    }
-
-    getElapsedTime() {
-        if (!this.startTime) return '0:00';
-        const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
-        const h = Math.floor(elapsed / 3600);
-        const m = Math.floor((elapsed % 3600) / 60);
-        const s = elapsed % 60;
-        const pad = n => String(n).padStart(2, '0');
-        if (h > 0) return `${h}:${pad(m)}:${pad(s)}`;
-        return `${m}:${pad(s)}`;
+        window.removeEventListener('keydown', this._onOverlayKeyDown);
     }
 
     // ── Status & Responses ──
@@ -514,21 +565,78 @@ export class OnlyFaangApp extends LitElement {
         }
     }
 
-    addNewResponse(response) {
-        const wasOnLatest = this.currentResponseIndex === this.responses.length - 1;
-        this.responses = [...this.responses, response];
-        if (wasOnLatest || this.currentResponseIndex === -1) {
-            this.currentResponseIndex = this.responses.length - 1;
-        }
-        this._awaitingNewResponse = false;
+    // Turns always land on the question the user is viewing, matching how the
+    // main process routes the request itself. Each turn is { role, text }.
+    _replaceCurrentQuestion(turns) {
+        this.questions = this.questions.map((question, i) => (i === this.currentQuestionIndex ? { ...question, turns } : question));
+    }
+
+    _appendTurn(turn) {
+        if (this.currentQuestionIndex < 0) this.addQuestion();
+        this._replaceCurrentQuestion([...this.questions[this.currentQuestionIndex].turns, turn]);
         this.requestUpdate();
     }
 
+    // Echoes what the user sent so a submitted message is visibly acknowledged
+    // rather than vanishing into a cleared input box. Carries the frames too, so
+    // the thread shows exactly which screenshots the model received.
+    addUserTurn(text, images = []) {
+        this._appendTurn({ role: 'user', text: text || '', images });
+    }
+
+    addNewResponse(response) {
+        this._appendTurn({ role: 'model', text: response });
+        this._awaitingNewResponse = false;
+    }
+
     updateCurrentResponse(response) {
-        if (this.responses.length > 0) {
-            this.responses = [...this.responses.slice(0, -1), response];
+        const current = this.questions[this.currentQuestionIndex];
+        const last = current && current.turns[current.turns.length - 1];
+        // Only a model turn streams in place; a user echo must never be overwritten
+        if (last && last.role === 'model') {
+            this._replaceCurrentQuestion([...current.turns.slice(0, -1), { role: 'model', text: response }]);
+            this.requestUpdate();
         } else {
             this.addNewResponse(response);
+        }
+    }
+
+    // Entry point for the screenshot shortcut, so it takes the same path as the
+    // Analyze Question button instead of calling the capture directly.
+    triggerScreenAnalysis() {
+        const assistantView = this.shadowRoot.querySelector('assistant-view');
+        if (assistantView) assistantView.handleScreenAnswer();
+    }
+
+    // ── Questions ──
+
+    addQuestion() {
+        this.questions = [...this.questions, { id: `q${Date.now()}`, turns: [], phase: 'fresh', questionType: null }];
+        this.currentQuestionIndex = this.questions.length - 1;
+        // Staged frames belong to the question you attached them in
+        this._stagedImages = [];
+        this.requestUpdate();
+    }
+
+    // Fresh context under the same session. Main drops the old contents; here we
+    // just open an empty pane for it.
+    async handleNewQuestion() {
+        if (!this.sessionActive) return;
+        if (window.require) {
+            const { ipcRenderer } = window.require('electron');
+            const result = await ipcRenderer.invoke('start-new-question');
+            if (!result || !result.success) return;
+        }
+        this.addQuestion();
+    }
+
+    // Keeps the main process's active question in step with what is on screen,
+    // so a follow-up continues the question the user navigated to.
+    async handleQuestionIndexChanged(e) {
+        this.currentQuestionIndex = e.detail.index;
+        if (window.require) {
+            const { ipcRenderer } = window.require('electron');
+            await ipcRenderer.invoke('set-active-question', this.currentQuestionIndex);
         }
         this.requestUpdate();
     }
@@ -547,7 +655,6 @@ export class OnlyFaangApp extends LitElement {
                 await ipcRenderer.invoke('close-session');
             }
             this.sessionActive = false;
-            this._stopTimer();
             this.currentView = 'main';
         } else {
             if (window.require) {
@@ -592,12 +699,12 @@ export class OnlyFaangApp extends LitElement {
             return;
         }
 
-        this.responses = [];
-        this.currentResponseIndex = -1;
-        this.startTime = Date.now();
+        // A session always opens on question 1; main starts the matching context
+        this.questions = [];
+        this.currentQuestionIndex = -1;
+        this.addQuestion();
         this.sessionActive = true;
         this.currentView = 'assistant';
-        this._startTimer();
     }
 
     async handleAPIKeyHelp() {
@@ -632,20 +739,71 @@ export class OnlyFaangApp extends LitElement {
         }
     }
 
-    async handleSendText(message) {
-        const result = await window.onlyFaang.sendTextMessage(message);
+    // Attaches a frame without sending it, so the user picks exactly what the
+    // model sees. Capped at MAX_STAGED_IMAGES.
+    async handleAttachScreenshot() {
+        if (this.currentView !== 'assistant') return;
+
+        if (this._stagedImages.length >= MAX_STAGED_IMAGES) {
+            this.setStatus(`Already at ${MAX_STAGED_IMAGES} screenshots — send or remove one first`);
+            return;
+        }
+
+        const data = await window.onlyFaang.captureScreenshotData();
+        if (!data) {
+            this.setStatus('Could not capture the screen');
+            return;
+        }
+
+        this._stagedImages = [...this._stagedImages, data];
+        this.setStatus(`${this._stagedImages.length} of ${MAX_STAGED_IMAGES} screenshots attached`);
+    }
+
+    handleRemoveStaged(index) {
+        this._stagedImages = this._stagedImages.filter((_, i) => i !== index);
+    }
+
+    // The one send path. `autoCapture` is the only difference between the
+    // Analyze action and plain Enter: Analyze guarantees an image by grabbing
+    // one when nothing is staged, Enter never captures on its own.
+    async handleSendText(message, { autoCapture = false } = {}) {
+        let images = this._stagedImages;
+
+        if (autoCapture && images.length === 0) {
+            const data = await window.onlyFaang.captureScreenshotData();
+            if (!data) {
+                this.setStatus('Could not capture the screen');
+                this._clearAnalyzing();
+                return;
+            }
+            images = [data];
+        }
+
+        if (images.length === 0 && !message.trim()) {
+            this._clearAnalyzing();
+            return;
+        }
+
+        // Echo first so what was sent appears immediately, not when the answer
+        // lands — including the exact frames that went with it.
+        this.addUserTurn(message, images);
+        this._stagedImages = [];
+        this._awaitingNewResponse = true;
+
+        const result = await window.onlyFaang.sendQuestionInput({ images, text: message });
         if (!result.success) {
+            this._awaitingNewResponse = false;
+            this._clearAnalyzing();
             this.setStatus('Error sending message: ' + result.error);
         } else {
             this.setStatus('Message sent...');
-            this._awaitingNewResponse = true;
         }
     }
 
-    handleResponseIndexChanged(e) {
-        this.currentResponseIndex = e.detail.index;
-        this.shouldAnimateResponse = false;
-        this.requestUpdate();
+    // A failed send must not leave the button spinning forever.
+    _clearAnalyzing() {
+        const assistantView = this.shadowRoot.querySelector('assistant-view');
+        if (assistantView) assistantView.isAnalyzing = false;
     }
 
     handleOnboardingComplete() {
@@ -683,16 +841,12 @@ export class OnlyFaangApp extends LitElement {
                         .onProfileChange=${p => this.handleProfileChange(p)}
                         .onStart=${() => this.handleStart()}
                         .onExternalLink=${url => this.handleExternalLinkClick(url)}
+                        .onNavigate=${v => this.navigate(v)}
                     ></main-view>
                 `;
 
             case 'ai-customize':
-                return html`
-                    <ai-customize-view
-                        .selectedProfile=${this.selectedProfile}
-                        .onProfileChange=${p => this.handleProfileChange(p)}
-                    ></ai-customize-view>
-                `;
+                return html` <ai-customize-view></ai-customize-view> `;
 
             case 'customize':
                 return html`
@@ -706,6 +860,12 @@ export class OnlyFaangApp extends LitElement {
                     ></customize-view>
                 `;
 
+            case 'how-it-works':
+                return html`<how-it-works-view></how-it-works-view>`;
+
+            case 'models':
+                return html`<models-view .onNavigate=${v => this.navigate(v)}></models-view>`;
+
             case 'help':
                 return html`<help-view .onExternalLinkClick=${url => this.handleExternalLinkClick(url)}></help-view>`;
 
@@ -715,12 +875,16 @@ export class OnlyFaangApp extends LitElement {
             case 'assistant':
                 return html`
                     <assistant-view
-                        .responses=${this.responses}
-                        .currentResponseIndex=${this.currentResponseIndex}
+                        .questions=${this.questions}
+                        .currentQuestionIndex=${this.currentQuestionIndex}
                         .selectedProfile=${this.selectedProfile}
-                        .onSendText=${msg => this.handleSendText(msg)}
+                        .onSendText=${(msg, opts) => this.handleSendText(msg, opts)}
+                        .onNewQuestion=${() => this.handleNewQuestion()}
+                        .onRemoveStaged=${i => this.handleRemoveStaged(i)}
+                        .stagedImages=${this._stagedImages}
+                        .maxStagedImages=${MAX_STAGED_IMAGES}
                         .shouldAnimateResponse=${this.shouldAnimateResponse}
-                        @response-index-changed=${this.handleResponseIndexChanged}
+                        @question-index-changed=${e => this.handleQuestionIndexChanged(e)}
                         @response-animation-complete=${() => {
                             this.shouldAnimateResponse = false;
                             this._currentResponseIsComplete = true;
@@ -749,6 +913,15 @@ export class OnlyFaangApp extends LitElement {
                 </svg>`,
             },
             {
+                id: 'how-it-works',
+                label: 'How it works',
+                icon: html`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
+                    <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+                        <path d="M3 12h4l3 8l4-16l3 8h4" />
+                    </g>
+                </svg>`,
+            },
+            {
                 id: 'ai-customize',
                 label: 'AI Customization',
                 icon: html`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
@@ -771,6 +944,16 @@ export class OnlyFaangApp extends LitElement {
                             d="M10 20.777a9 9 0 0 1-2.48-.969M14 3.223a9.003 9.003 0 0 1 0 17.554m-9.421-3.684a9 9 0 0 1-1.227-2.592M3.124 10.5c.16-.95.468-1.85.9-2.675l.169-.305m2.714-2.941A9 9 0 0 1 10 3.223"
                         />
                         <path d="M12 8v4l3 3" />
+                    </g>
+                </svg>`,
+            },
+            {
+                id: 'models',
+                label: 'Models',
+                icon: html`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
+                    <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+                        <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                        <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
                     </g>
                 </svg>`,
             },
@@ -845,12 +1028,7 @@ export class OnlyFaangApp extends LitElement {
         if (!this._isLiveMode()) return '';
 
         const profileLabels = {
-            interview: 'Interview',
-            sales: 'Sales Call',
-            meeting: 'Meeting',
-            presentation: 'Presentation',
-            negotiation: 'Negotiation',
-            exam: 'Exam',
+            oa: 'Online Assessment',
         };
 
         return html`
@@ -869,7 +1047,6 @@ export class OnlyFaangApp extends LitElement {
                 <div class="live-bar-center">${profileLabels[this.selectedProfile] || 'Session'}</div>
                 <div class="live-bar-right">
                     ${this.statusText ? html`<span class="live-bar-text">${this.statusText}</span>` : ''}
-                    <span class="live-bar-text">${this.getElapsedTime()}</span>
                     ${this._isClickThrough ? html`<span class="live-bar-text">[click through]</span>` : ''}
                     <span class="live-bar-text clickable" @click=${() => this.handleHideToggle()}>[hide]</span>
                 </div>
@@ -880,7 +1057,8 @@ export class OnlyFaangApp extends LitElement {
     render() {
         // Onboarding is fullscreen, no sidebar
         if (this.currentView === 'onboarding') {
-            return html` <div class="fullscreen">${this.renderCurrentView()}</div> `;
+            return html` <div class="fullscreen">${this.renderCurrentView()}</div>
+                ${this._renderShortcutsOverlay()}`;
         }
 
         const isLive = this._isLiveMode();
@@ -901,6 +1079,7 @@ export class OnlyFaangApp extends LitElement {
                     <div class="content-inner ${isLive ? 'live' : ''}">${this.renderCurrentView()}</div>
                 </div>
             </div>
+            ${this._renderShortcutsOverlay()}
         `;
     }
 }
