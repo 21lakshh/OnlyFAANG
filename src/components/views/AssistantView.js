@@ -169,9 +169,170 @@ export class AssistantView extends LitElement {
             background: #444444;
         }
 
-        /* ── Response navigation strip ── */
+        /* ── Thread turns ── */
+
+        .response-container .turn + .turn {
+            margin-top: var(--space-md);
+        }
+
+        /* Echo of what you sent, so a message is visibly acknowledged. Aligned
+           right and tinted to read as yours at a glance. */
+        .response-container .turn.user-turn {
+            margin-left: auto;
+            width: fit-content;
+            max-width: 80%;
+            padding: var(--space-xs) var(--space-md);
+            border-radius: var(--radius-md);
+            background: var(--bg-elevated);
+            border: 1px solid var(--border);
+            color: var(--text-secondary);
+            font-size: 0.92em;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        /* A model answer that follows your message reads as a reply, so it gets
+           breathing room rather than a divider. */
+        .response-container .turn.user-turn + .turn {
+            margin-top: var(--space-sm);
+        }
+
+        /* Screenshots that were actually sent with a turn */
+        .response-container .turn-images {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            margin-top: 6px;
+            justify-content: flex-end;
+        }
+
+        .response-container .turn-images img {
+            height: 44px;
+            width: auto;
+            max-width: 90px;
+            object-fit: cover;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border);
+        }
+
+        /* ── Staging tray ── */
+
+        .stage-tray {
+            display: flex;
+            align-items: center;
+            gap: var(--space-sm);
+            padding: var(--space-sm) var(--space-md) 0;
+            background: var(--bg-app);
+        }
+
+        .stage-items {
+            display: flex;
+            gap: var(--space-sm);
+            flex-wrap: wrap;
+        }
+
+        .stage-item {
+            position: relative;
+            border-radius: var(--radius-sm);
+            overflow: hidden;
+            border: 1px solid var(--border-strong);
+            line-height: 0;
+        }
+
+        .stage-item img {
+            height: 54px;
+            width: auto;
+            max-width: 110px;
+            object-fit: cover;
+            cursor: zoom-in;
+            display: block;
+        }
+
+        .stage-remove {
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            width: 16px;
+            height: 16px;
+            border: none;
+            border-radius: 50%;
+            background: rgba(0, 0, 0, 0.72);
+            color: #fff;
+            font-size: 11px;
+            line-height: 1;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+        }
+
+        .stage-remove:hover {
+            background: var(--danger, #ef4444);
+        }
+
+        .stage-count {
+            font-family: var(--font-mono);
+            font-size: var(--font-size-xs);
+            color: var(--text-muted);
+            white-space: nowrap;
+        }
+
+        .stage-hint {
+            font-size: var(--font-size-xs);
+            color: var(--text-muted);
+        }
+
+        /* ── Lightbox ── */
+
+        .lightbox {
+            position: fixed;
+            inset: 0;
+            z-index: 1200;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 32px;
+            background: rgba(0, 0, 0, 0.82);
+            cursor: zoom-out;
+        }
+
+        .lightbox img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            border-radius: var(--radius-sm);
+        }
+
+        /* ── Question navigation strip ── */
+
+        .new-question-btn {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            /* Pinned right so it does not shift the centred question counter */
+            position: absolute;
+            right: var(--space-md);
+            background: none;
+            border: 1px solid var(--border);
+            border-radius: 100px;
+            color: var(--text-muted);
+            font-family: var(--font);
+            font-size: var(--font-size-xs);
+            padding: 3px 10px;
+            cursor: pointer;
+            transition:
+                color var(--transition),
+                border-color var(--transition);
+        }
+
+        .new-question-btn:hover {
+            color: var(--text-primary);
+            border-color: var(--accent);
+        }
 
         .response-nav {
+            position: relative;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -303,6 +464,25 @@ export class AssistantView extends LitElement {
             opacity: 0;
         }
 
+        .analyze-btn-keys {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            margin-left: 4px;
+            opacity: 0.65;
+        }
+
+        .analyze-btn-keys kbd {
+            font-family: var(--font-mono);
+            font-size: 10px;
+            line-height: 1;
+            padding: 2px 4px;
+            border-radius: 3px;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid var(--border);
+            color: inherit;
+        }
+
         .analyze-canvas {
             position: absolute;
             inset: -1px;
@@ -313,40 +493,59 @@ export class AssistantView extends LitElement {
     `;
 
     static properties = {
-        responses: { type: Array },
-        currentResponseIndex: { type: Number },
+        // [{ id, responses: [] }] — one entry per isolated question
+        questions: { type: Array },
+        currentQuestionIndex: { type: Number },
         selectedProfile: { type: String },
         onSendText: { type: Function },
+        onNewQuestion: { type: Function },
+        onRemoveStaged: { type: Function },
+        // Base64 frames the user attached but has not sent yet
+        stagedImages: { type: Array },
+        maxStagedImages: { type: Number },
         shouldAnimateResponse: { type: Boolean },
         isAnalyzing: { type: Boolean, state: true },
+        _lightboxSrc: { state: true },
     };
 
     constructor() {
         super();
-        this.responses = [];
-        this.currentResponseIndex = -1;
-        this.selectedProfile = 'interview';
+        this.questions = [];
+        this.currentQuestionIndex = -1;
+        this.selectedProfile = 'oa';
         this.onSendText = () => {};
+        this.onNewQuestion = () => {};
+        this.onRemoveStaged = () => {};
+        this.stagedImages = [];
+        this.maxStagedImages = 3;
         this.isAnalyzing = false;
+        this._lightboxSrc = null;
         this._animFrame = null;
     }
 
-    getProfileNames() {
-        return {
-            interview: 'Job Interview',
-            sales: 'Sales Call',
-            meeting: 'Business Meeting',
-            presentation: 'Presentation',
-            negotiation: 'Negotiation',
-            exam: 'Exam Assistant',
-        };
+    // 'fresh' until the one analysis has run, then 'debugging' (coding) or
+    // 'answered' (mcq). Drives the button label and the input placeholder.
+    get phase() {
+        const question = this.getCurrentQuestion();
+        return question ? question.phase || 'fresh' : 'fresh';
     }
 
-    getCurrentResponse() {
-        const profileNames = this.getProfileNames();
-        return this.responses.length > 0 && this.currentResponseIndex >= 0
-            ? this.responses[this.currentResponseIndex]
-            : `Listening to your ${profileNames[this.selectedProfile] || 'session'}...`;
+    getCurrentQuestion() {
+        if (this.currentQuestionIndex < 0) return null;
+        return this.questions[this.currentQuestionIndex] || null;
+    }
+
+    // Every turn of the current question, oldest first, as { role, text }.
+    // Other questions are not shown here at all — that isolation is the point.
+    getCurrentTurns() {
+        const question = this.getCurrentQuestion();
+        return question ? question.turns : [];
+    }
+
+    // isAnalyzing clears when a MODEL turn arrives; echoing the user's own turn
+    // must not be mistaken for the answer.
+    _modelTurnCount() {
+        return this.getCurrentTurns().filter(turn => turn.role === 'model').length;
     }
 
     renderMarkdown(content) {
@@ -396,28 +595,24 @@ export class AssistantView extends LitElement {
         return doc.body.innerHTML;
     }
 
-    navigateToPreviousResponse() {
-        if (this.currentResponseIndex > 0) {
-            this.currentResponseIndex--;
-            this.dispatchEvent(
-                new CustomEvent('response-index-changed', {
-                    detail: { index: this.currentResponseIndex },
-                })
-            );
-            this.requestUpdate();
+    navigateToPreviousQuestion() {
+        if (this.currentQuestionIndex > 0) {
+            this._changeQuestion(this.currentQuestionIndex - 1);
         }
     }
 
-    navigateToNextResponse() {
-        if (this.currentResponseIndex < this.responses.length - 1) {
-            this.currentResponseIndex++;
-            this.dispatchEvent(
-                new CustomEvent('response-index-changed', {
-                    detail: { index: this.currentResponseIndex },
-                })
-            );
-            this.requestUpdate();
+    navigateToNextQuestion() {
+        if (this.currentQuestionIndex < this.questions.length - 1) {
+            this._changeQuestion(this.currentQuestionIndex + 1);
         }
+    }
+
+    // The app shell tells the main process, so a follow-up typed after
+    // navigating continues the question now on screen rather than the newest.
+    _changeQuestion(index) {
+        this.currentQuestionIndex = index;
+        this.dispatchEvent(new CustomEvent('question-index-changed', { detail: { index } }));
+        this.requestUpdate();
     }
 
     scrollResponseUp() {
@@ -442,13 +637,13 @@ export class AssistantView extends LitElement {
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
 
-            this.handlePreviousResponse = () => this.navigateToPreviousResponse();
-            this.handleNextResponse = () => this.navigateToNextResponse();
+            this.handlePreviousQuestion = () => this.navigateToPreviousQuestion();
+            this.handleNextQuestion = () => this.navigateToNextQuestion();
             this.handleScrollUp = () => this.scrollResponseUp();
             this.handleScrollDown = () => this.scrollResponseDown();
 
-            ipcRenderer.on('navigate-previous-response', this.handlePreviousResponse);
-            ipcRenderer.on('navigate-next-response', this.handleNextResponse);
+            ipcRenderer.on('navigate-previous-question', this.handlePreviousQuestion);
+            ipcRenderer.on('navigate-next-question', this.handleNextQuestion);
             ipcRenderer.on('scroll-response-up', this.handleScrollUp);
             ipcRenderer.on('scroll-response-down', this.handleScrollDown);
         }
@@ -460,20 +655,24 @@ export class AssistantView extends LitElement {
 
         if (window.require) {
             const { ipcRenderer } = window.require('electron');
-            if (this.handlePreviousResponse) ipcRenderer.removeListener('navigate-previous-response', this.handlePreviousResponse);
-            if (this.handleNextResponse) ipcRenderer.removeListener('navigate-next-response', this.handleNextResponse);
+            if (this.handlePreviousQuestion) ipcRenderer.removeListener('navigate-previous-question', this.handlePreviousQuestion);
+            if (this.handleNextQuestion) ipcRenderer.removeListener('navigate-next-question', this.handleNextQuestion);
             if (this.handleScrollUp) ipcRenderer.removeListener('scroll-response-up', this.handleScrollUp);
             if (this.handleScrollDown) ipcRenderer.removeListener('scroll-response-down', this.handleScrollDown);
         }
     }
 
+    // Enter: send staged images + typed text. Never captures on its own — that
+    // is the whole difference between Enter and the Analyze action.
     async handleSendText() {
         const textInput = this.shadowRoot.querySelector('#textInput');
-        if (textInput && textInput.value.trim()) {
-            const message = textInput.value.trim();
-            textInput.value = '';
-            await this.onSendText(message);
-        }
+        const message = textInput ? textInput.value.trim() : '';
+        if (!message && this.stagedImages.length === 0) return;
+        if (textInput) textInput.value = '';
+
+        this.isAnalyzing = true;
+        this._responseCountWhenStarted = this._modelTurnCount();
+        await this.onSendText(message, { autoCapture: false });
     }
 
     handleTextKeydown(e) {
@@ -483,13 +682,22 @@ export class AssistantView extends LitElement {
         }
     }
 
+    // The Analyze action (button / Cmd+Enter): always sends an image. If nothing
+    // is staged it captures one for you; if something is staged it sends exactly
+    // that and captures nothing.
     async handleScreenAnswer() {
         if (this.isAnalyzing) return;
-        if (window.captureManualScreenshot) {
-            this.isAnalyzing = true;
-            this._responseCountWhenStarted = this.responses.length;
-            window.captureManualScreenshot();
-        }
+        const textInput = this.shadowRoot.querySelector('#textInput');
+        const message = textInput ? textInput.value.trim() : '';
+        if (textInput) textInput.value = '';
+
+        this.isAnalyzing = true;
+        this._responseCountWhenStarted = this._modelTurnCount();
+        await this.onSendText(message, { autoCapture: true });
+    }
+
+    _openLightbox(src) {
+        this._lightboxSrc = src;
     }
 
     _startWaveformAnimation() {
@@ -645,7 +853,7 @@ export class AssistantView extends LitElement {
 
     updated(changedProperties) {
         super.updated(changedProperties);
-        if (changedProperties.has('responses') || changedProperties.has('currentResponseIndex')) {
+        if (changedProperties.has('questions') || changedProperties.has('currentQuestionIndex')) {
             this.updateResponseContent();
         }
 
@@ -657,74 +865,114 @@ export class AssistantView extends LitElement {
             }
         }
 
-        if (changedProperties.has('responses') && this.isAnalyzing) {
-            if (this.responses.length > this._responseCountWhenStarted) {
+        if (changedProperties.has('questions') && this.isAnalyzing) {
+            if (this._modelTurnCount() > this._responseCountWhenStarted) {
                 this.isAnalyzing = false;
             }
         }
     }
 
+    // User text is echoed verbatim, never parsed as markdown, so it has to be
+    // escaped before it reaches innerHTML.
+    _escapeHtml(text) {
+        return String(text).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+    }
+
     updateResponseContent() {
         const container = this.shadowRoot.querySelector('#responseContainer');
-        if (container) {
-            const currentResponse = this.getCurrentResponse();
-            const renderedResponse = this.renderMarkdown(currentResponse);
-            container.innerHTML = renderedResponse;
-            if (this.shouldAnimateResponse) {
-                this.dispatchEvent(new CustomEvent('response-animation-complete', { bubbles: true, composed: true }));
-            }
+        if (!container) return;
+
+        const turns = this.getCurrentTurns();
+
+        if (turns.length === 0) {
+            // Nothing is captured until you ask, so the empty state says what to
+            // do rather than implying the app is already watching.
+            const attachKey = navigator.platform.toUpperCase().indexOf('MAC') >= 0 ? '⌘⇧A' : 'Ctrl+Shift+A';
+            container.innerHTML = this.renderMarkdown(
+                `Press **Analyze Question** to send what is on screen, or attach your own frames with \`${attachKey}\` first.`
+            );
+            return;
+        }
+
+        // The whole thread for this question, oldest first: what you sent and
+        // what came back, so a sent message is visibly acknowledged.
+        container.innerHTML = turns
+            .map(turn => {
+                if (turn.role === 'user') {
+                    // Thumbnails of exactly what was sent, so there is never any
+                    // doubt about which frames the model actually received.
+                    const images = (turn.images || []).map(data => `<img src="data:image/jpeg;base64,${data}" alt="attached screenshot" />`).join('');
+                    const text = turn.text ? this._escapeHtml(turn.text) : '';
+                    const gallery = images ? `<div class="turn-images">${images}</div>` : '';
+                    return `<div class="turn user-turn">${text}${gallery}</div>`;
+                }
+                return `<div class="turn">${this.renderMarkdown(turn.text)}</div>`;
+            })
+            .join('');
+
+        if (this.shouldAnimateResponse) {
+            this.dispatchEvent(new CustomEvent('response-animation-complete', { bubbles: true, composed: true }));
         }
     }
 
     render() {
-        const hasMultipleResponses = this.responses.length > 1;
+        const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+        const total = this.questions.length;
 
         return html`
             <div class="response-container" id="responseContainer"></div>
 
-            ${
-                hasMultipleResponses
-                    ? html`
-                          <div class="response-nav">
-                              <button
-                                  class="nav-btn"
-                                  @click=${this.navigateToPreviousResponse}
-                                  ?disabled=${this.currentResponseIndex <= 0}
-                                  title="Previous response"
-                              >
-                                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                                      <path
-                                          fill-rule="evenodd"
-                                          d="M11.78 5.22a.75.75 0 0 1 0 1.06L8.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"
-                                          clip-rule="evenodd"
-                                      />
-                                  </svg>
-                              </button>
-                              <span class="response-counter">${this.currentResponseIndex + 1} of ${this.responses.length}</span>
-                              <button
-                                  class="nav-btn"
-                                  @click=${this.navigateToNextResponse}
-                                  ?disabled=${this.currentResponseIndex >= this.responses.length - 1}
-                                  title="Next response"
-                              >
-                                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                                      <path
-                                          fill-rule="evenodd"
-                                          d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z"
-                                          clip-rule="evenodd"
-                                      />
-                                  </svg>
-                              </button>
-                          </div>
-                      `
-                    : ''
-            }
+            <div class="response-nav">
+                <button
+                    class="nav-btn"
+                    @click=${this.navigateToPreviousQuestion}
+                    ?disabled=${this.currentQuestionIndex <= 0}
+                    title="Previous question (${isMac ? '⌘' : 'Ctrl'}+[)"
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                        <path
+                            fill-rule="evenodd"
+                            d="M11.78 5.22a.75.75 0 0 1 0 1.06L8.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"
+                            clip-rule="evenodd"
+                        />
+                    </svg>
+                </button>
+                <span class="response-counter">Question ${Math.max(this.currentQuestionIndex + 1, 1)} of ${Math.max(total, 1)}</span>
+                <button
+                    class="nav-btn"
+                    @click=${this.navigateToNextQuestion}
+                    ?disabled=${this.currentQuestionIndex >= total - 1}
+                    title="Next question (${isMac ? '⌘' : 'Ctrl'}+])"
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                        <path
+                            fill-rule="evenodd"
+                            d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z"
+                            clip-rule="evenodd"
+                        />
+                    </svg>
+                </button>
+                <button class="new-question-btn" @click=${() => this.onNewQuestion()} title="Start a new question with fresh context">
+                    New question
+                    <span class="analyze-btn-keys"><kbd>${isMac ? '⌘' : 'Ctrl'}</kbd><kbd>N</kbd></span>
+                </button>
+            </div>
+
+            ${this._renderStageTray(isMac)}
 
             <div class="input-bar">
                 <div class="input-bar-inner">
-                    <input type="text" id="textInput" placeholder="Type a message..." @keydown=${this.handleTextKeydown} />
+                    <input type="text" id="textInput" placeholder=${this._placeholder()} @keydown=${this.handleTextKeydown} />
                 </div>
-                <button class="analyze-btn ${this.isAnalyzing ? 'analyzing' : ''}" @click=${this.handleScreenAnswer}>
+                <button
+                    class="analyze-btn ${this.isAnalyzing ? 'analyzing' : ''}"
+                    @click=${this.handleScreenAnswer}
+                    title=${
+                        this.stagedImages.length > 0
+                            ? `Send ${this.stagedImages.length} attached screenshot(s)`
+                            : 'Capture the screen now and send it'
+                    }
+                >
                     <canvas class="analyze-canvas"></canvas>
                     <span class="analyze-btn-content">
                         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24">
@@ -737,9 +985,72 @@ export class AssistantView extends LitElement {
                                 d="M13 3v7h6l-8 11v-7H5z"
                             />
                         </svg>
-                        Analyze Screen
+                        ${this._analyzeLabel()}
+                        <span class="analyze-btn-keys"> <kbd>${isMac ? '⌘' : 'Ctrl'}</kbd><kbd>↵</kbd> </span>
                     </span>
                 </button>
+            </div>
+
+            ${
+                this._lightboxSrc
+                    ? html`
+                          <div class="lightbox" @click=${() => (this._lightboxSrc = null)}>
+                              <img src=${this._lightboxSrc} alt="attached screenshot" />
+                          </div>
+                      `
+                    : ''
+            }
+        `;
+    }
+
+    // The label states what the button will actually do, because "Analyze" means
+    // something different once a question is in debugger mode.
+    _analyzeLabel() {
+        const staged = this.stagedImages.length;
+        if (this.phase === 'debugging') return staged > 0 ? `Debug with ${staged}` : 'Debug this screen';
+        if (this.phase === 'answered') return staged > 0 ? `Ask with ${staged}` : 'Ask about screen';
+        return staged > 0 ? `Analyze ${staged} attached` : 'Analyze Question';
+    }
+
+    _placeholder() {
+        if (this.phase === 'debugging') return 'What went wrong? (or just attach the error)';
+        if (this.phase === 'answered') return 'Ask a follow-up...';
+        return 'Type a message...';
+    }
+
+    // Visible proof of what is attached — the requirement is that the user never
+    // has to guess whether their screenshot landed.
+    _renderStageTray(isMac) {
+        const attachKey = isMac ? '⌘⇧A' : 'Ctrl+Shift+A';
+
+        if (this.stagedImages.length === 0) {
+            if (this.phase !== 'debugging') return '';
+            // In debugger mode the attach key is the main tool, so keep it on screen.
+            return html`
+                <div class="stage-tray">
+                    <span class="stage-hint">Press <b>${attachKey}</b> to attach what the judge said — up to ${this.maxStagedImages}.</span>
+                </div>
+            `;
+        }
+
+        return html`
+            <div class="stage-tray">
+                <div class="stage-items">
+                    ${this.stagedImages.map(
+                        (data, i) => html`
+                            <div class="stage-item">
+                                <img
+                                    src="data:image/jpeg;base64,${data}"
+                                    alt="attached screenshot ${i + 1}"
+                                    @click=${() => this._openLightbox(`data:image/jpeg;base64,${data}`)}
+                                />
+                                <button class="stage-remove" @click=${() => this.onRemoveStaged(i)} title="Remove">✕</button>
+                            </div>
+                        `
+                    )}
+                </div>
+                <span class="stage-count">${this.stagedImages.length}/${this.maxStagedImages} attached</span>
+                <span class="stage-hint">${attachKey} to add · sent on your next message</span>
             </div>
         `;
     }
